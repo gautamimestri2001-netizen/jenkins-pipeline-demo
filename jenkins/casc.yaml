@@ -1,0 +1,16 @@
+# Jenkins Configuration as Code: creates the pipeline job on startup
+jobs:
+  - script: |
+      pipelineJob('demo') {
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${REPO_URL}') }
+                branch('${GIT_REF}')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }

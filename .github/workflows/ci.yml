@@ -1,0 +1,40 @@
+name: Jenkins Pipeline
+on: [push, workflow_dispatch]
+jobs:
+  jenkins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build Jenkins image
+        run: docker build -t demo-jenkins jenkins
+      - name: Start a temporary Jenkins
+        run: |
+          # Root and the host Docker socket are acceptable only on this throwaway runner
+          docker run -d --name jenkins --user root --network host \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD/jenkins/casc.yaml:/var/casc.yaml:ro" \
+            -e CASC_JENKINS_CONFIG=/var/casc.yaml \
+            -e JAVA_OPTS=-Djenkins.install.runSetupWizard=false \
+            -e JENKINS_OPTS=--httpListenAddress=127.0.0.1 \
+            -e REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git" \
+            -e GIT_REF="$GITHUB_SHA" \
+            demo-jenkins
+          curl --fail --silent --retry 60 --retry-delay 5 --retry-all-errors \
+            http://localhost:8080/job/demo/api/json > /dev/null
+      - name: Run the Jenkinsfile pipeline
+        run: |
+          URL=http://localhost:8080
+          CRUMB=$(curl -sf -c jar "$URL/crumbIssuer/api/xml?xpath=concat(//crumbRequestField,\":\",//crumb)")
+          curl -sf -b jar -H "$CRUMB" -X POST "$URL/job/demo/build"
+          for i in $(seq 1 90); do
+            sleep 5
+            RESULT=$(curl -s "$URL/job/demo/1/api/json" | jq -r '.result // empty' || true)
+            [ -n "$RESULT" ] && break
+          done
+          curl -s "$URL/job/demo/1/consoleText"
+          echo "Jenkins result: $RESULT"
+          [ "$RESULT" = "SUCCESS" ]
+      - name: Jenkins logs
+        if: failure()
+        run: docker logs jenkins
